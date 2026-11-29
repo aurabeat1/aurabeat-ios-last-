@@ -165,6 +165,7 @@ final class SearchModel {
             session = Session(key: key, requestId: id, filter: filter, continuation: exact.continuation)
             return
         }
+        let catalog = self.catalog
         let registry = self.sourceRegistry
         let customAddonSearch = self.addonSearch
         guard catalog != nil || registry != nil || customAddonSearch != nil else { return }
