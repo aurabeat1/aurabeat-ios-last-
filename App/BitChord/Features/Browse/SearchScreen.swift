@@ -1,6 +1,7 @@
 import BitChordCore
 import InnerTube
 import PlaybackQueue
+import Sources
 import SwiftUI
 
 /// Search (ports ui/screens/SearchScreen.kt and its wiring in MainActivity.kt).
@@ -54,6 +55,7 @@ struct SearchScreen: View {
         .navigationBarTitleDisplayMode(.inline)
         .onAppear {
             if search.catalog == nil { search.catalog = model.repository }
+            if search.sourceRegistry == nil { search.sourceRegistry = model.sourceRegistry }
             #if DEBUG
             if let text = BrowseDebugLaunch.take("typing:") { search.onQueryChange(text) }
             #endif
@@ -208,7 +210,7 @@ struct SearchScreen: View {
             EmptyView()
         case .track(let song):
             // The shared row: tap, the More button, long-press → song menu, swipe → queue.
-            SongRow(song: song) { playSong(song) }
+            SongRow(song: song, sourceTag: sourceTag(for: song)) { playSong(song) }
         case .browse(let item):
             // Holding an artist does nothing, as on Android.
             BrowseResultRow(item: item, onTap: { openBrowse(item) },
@@ -238,12 +240,27 @@ struct SearchScreen: View {
     /// A search handed over by a deep link or Siri: run it, and play the best match if asked.
     private func consumePendingSearch() {
         if search.catalog == nil { search.catalog = model.repository }
+        if search.sourceRegistry == nil { search.sourceRegistry = model.sourceRegistry }
         guard let pending = model.router.pendingSearch else { return }
         model.router.pendingSearch = nil
         fieldFocused = false
         search.searchFromOutside(pending.query)
         pendingPlay = pending.play ? pending.query : nil
         playPendingIfReady()
+    }
+
+    private func sourceTag(for song: Song) -> String? {
+        guard let key = SourceRegistry.parseTrackKey(song.videoId) else { return nil }
+        let sourceName = model.sourceRegistry.config(key.configId)?.displayName
+        let qualityName: String? = switch song.sourceQuality {
+        case .dolby: "Dolby Atmos"
+        case .lossless: "Lossless"
+        case .high: "High"
+        case .low: "Low"
+        case nil: nil
+        }
+        let parts = [sourceName, qualityName].compactMap { $0 }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 
     private func playPendingIfReady() {

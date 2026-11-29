@@ -13,6 +13,8 @@ struct SongRow: View {
     var number: Int?
     /// Replaces the artist line (e.g. "Song • Artist • 3:20" on search results).
     var subtitle: String?
+    /// Optional source/quality label appended to the artist line when `subtitle` is nil.
+    var sourceTag: String? = nil
     /// Whether the swipe queues the row. Off on the queue panel itself.
     var swipeToQueue = true
     let onTap: () -> Void
@@ -26,7 +28,7 @@ struct SongRow: View {
             leading(isCurrent: isCurrent)
             VStack(alignment: .leading, spacing: 2) {
                 ExplicitSongTitle(song: song, font: AppTheme.Typeface.title, color: isCurrent ? .accentColor : .primary)
-                Text(subtitle ?? song.artist)
+                Text(subtitle ?? artistLine)
                     .font(AppTheme.Typeface.bodySmall)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
@@ -67,6 +69,11 @@ struct SongRow: View {
         .accessibilityAction(named: Text(player.settings.swipeToPlayNext ? L10n.playNext : L10n.addToQueue)) {
             player.queueFromSwipe(song)
         }
+    }
+
+    private var artistLine: String {
+        guard let sourceTag, !sourceTag.isEmpty else { return song.artist }
+        return song.artist.isEmpty ? sourceTag : "\(song.artist) · \(sourceTag)"
     }
 
     @ViewBuilder

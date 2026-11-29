@@ -304,6 +304,28 @@ public final class SourceRegistry {
         return results
     }
 
+    /// Forces a fresh `/manifest.json` fetch for one addon, updating its stored label if it changed.
+    public func refreshManifest(for configId: String) async -> (health: SourceHealth, manifest: AddonManifest?) {
+        guard let addon = instance(configId) as? AddonSource else {
+            return (.rejected("Addon not found"), nil)
+        }
+        let health = await addon.refreshManifest()
+        let manifest = await addon.manifest()
+        if let named = manifest?.displayName.nonBlank,
+           let current = configs.first(where: { $0.id == configId }), named != current.label {
+            var renamed = current
+            renamed.label = named
+            update(renamed)
+        }
+        return (health, manifest)
+    }
+
+    /// Returns the manifest for an addon source, optionally bypassing the cache.
+    public nonisolated func addonManifest(for configId: String, refresh: Bool = false) async -> AddonManifest? {
+        guard let addon = instance(configId) as? AddonSource else { return nil }
+        return await addon.manifest(refresh: refresh)
+    }
+
     private nonisolated static func build(_ config: SourceConfig, _ environment: SourceEnvironment) -> MusicSource {
         switch config.kind {
         case .addon:

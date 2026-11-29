@@ -108,6 +108,7 @@ struct SourcesList: View {
             }
         }
         .settingsGroupList()
+        .refreshable { await model.refreshHealth() }
         // Dragging a row only works in edit mode, which also draws the grips.
         .environment(\.editMode, .constant(.active))
     }
@@ -296,6 +297,15 @@ struct AddonEditorSheet: View {
                         Task { await model.run(save: false) }
                     }
                     .disabled(!model.canSubmit)
+                    if !model.isNew, model.original.kind == .addon {
+                        Button("Refresh Manifest") {
+                            Task {
+                                await model.loadManifest(refresh: true)
+                                onDone()
+                            }
+                        }
+                        .disabled(model.busy)
+                    }
                     if !model.isNew {
                         Button(L10n.removeSource, role: .destructive) {
                             model.remove()
@@ -305,7 +315,22 @@ struct AddonEditorSheet: View {
                         .disabled(model.busy)
                     }
                 }
+                if let manifest = model.manifest {
+                    Section("Manifest") {
+                        LabeledContent("Name", value: manifest.displayName)
+                        if !manifest.version.isEmpty {
+                            LabeledContent("Version", value: manifest.version)
+                        }
+                        if !manifest.resources.isEmpty {
+                            LabeledContent("Resources", value: manifest.resources.joined(separator: ", "))
+                        }
+                        if !manifest.supportedQualities.isEmpty {
+                            LabeledContent("Qualities", value: manifest.supportedQualities.joined(separator: ", "))
+                        }
+                    }
+                }
             }
+            .task { await model.loadManifest() }
             .navigationTitle(model.title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

@@ -96,6 +96,13 @@ final class AddonClient: @unchecked Sendable {
         }
     }
 
+    /// Forces a fresh `/manifest.json` fetch, bypassing the cached manifest and derived settings.
+    func refreshManifest() async -> Result<AddonManifest, Error> {
+        await manifests.invalidate(baseUrl)
+        quietLock.withLock { settingsMemo = [:] }
+        return await manifest()
+    }
+
     /// Whether `/search` answers, asked without reference to a manifest — the second opinion for
     /// an addon that never published one. Returns the row count; zero is a success.
     func probeSearch() async -> Result<Int, Error> {
@@ -135,12 +142,24 @@ final class AddonClient: @unchecked Sendable {
             return .failure(AddonError.rejected("That is not a usable address"))
         }
         let base = baseUrl
-        return await streams.get(
-            sharedCallKey(trackId, Self.describe(params)),
+        let key = sharedCallKey(trackId, Self.describe(params))
+        let result = await streams.get(
+            key,
             describe: { "▶ addon stream(\(Self.redact(base))) id=\(trackId) tier=\(tier)" }
         ) { [self] in
             await fetch(url, as: AddonStream.self)
         }
+        // Re-resolve if a cached signed URL has already reached its `expiresAt` timestamp.
+        if case .success(let stream) = result, stream.isExpired() {
+            await streams.invalidate(key)
+            return await streams.get(
+                key,
+                describe: { "▶ addon stream(\(Self.redact(base))) id=\(trackId) tier=\(tier) [expired]" }
+            ) { [self] in
+                await fetch(url, as: AddonStream.self)
+            }
+        }
+        return result
     }
 
     // MARK: Settings passthrough
@@ -204,7 +223,7 @@ final class AddonClient: @unchecked Sendable {
         if let exact = options.first(where: { $0.caseInsensitiveCompare(tier) == .orderedSame }) { return exact }
         let wanted: [String]
         switch tier.uppercased() {
-        case tierLossless: wanted = losslessWords
+        case tierLossless, "MAX", "HIRES", "HI-RES": wanted = losslessWords
         case tierLow: wanted = lowWords
         default: wanted = highWords
         }

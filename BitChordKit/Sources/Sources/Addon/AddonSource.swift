@@ -44,7 +44,31 @@ public final class AddonSource: MusicSource, @unchecked Sendable {
     /// which kind of working it is.
     public func health() async -> SourceHealth {
         if sourceConfig.baseUrl.nonBlank == nil { return .rejected("An addon URL is required") }
-        switch await client.manifest() {
+        return await health(for: await client.manifest())
+    }
+
+    /// What the addon calls itself, or nil. The Sources screen stores it as the row's label ("Unified
+    /// · Quality First" rather than a hostname). Free after ``health()``: the manifest is cached.
+    public func manifestName() async -> String? {
+        (try? await client.manifest().get())?.displayName.nonBlank
+    }
+
+    /// Returns the addon's manifest, optionally bypassing the cache to fetch fresh metadata.
+    public func manifest(refresh: Bool = false) async -> AddonManifest? {
+        if refresh {
+            return try? await client.refreshManifest().get()
+        }
+        return try? await client.manifest().get()
+    }
+
+    /// Clears the cached manifest and probes `/manifest.json` again.
+    public func refreshManifest() async -> SourceHealth {
+        if sourceConfig.baseUrl.nonBlank == nil { return .rejected("An addon URL is required") }
+        return await health(for: await client.refreshManifest())
+    }
+
+    private func health(for result: Result<AddonManifest, Error>) async -> SourceHealth {
+        switch result {
         case .success(let manifest):
             let parts = [manifest.displayName.nonBlank, manifest.version.nonBlank.map { "v\($0)" }].compactMap { $0 }
             return .ok(detail: parts.isEmpty ? nil : parts.joined(separator: " "))
@@ -61,12 +85,6 @@ public final class AddonSource: MusicSource, @unchecked Sendable {
             SourcesLog.w("addon unreachable for \(displayName): \(reason)")
             return .unreachable(reason)
         }
-    }
-
-    /// What the addon calls itself, or nil. The Sources screen stores it as the row's label ("Unified
-    /// · Quality First" rather than a hostname). Free after ``health()``: the manifest is cached.
-    public func manifestName() async -> String? {
-        (try? await client.manifest().get())?.displayName.nonBlank
     }
 
     // MARK: Search

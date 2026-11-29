@@ -1,6 +1,7 @@
 import BitChordCore
 import InnerTube
 import PlaybackQueue
+import Sources
 import SwiftUI
 import XCTest
 @testable import BitChord
@@ -322,5 +323,40 @@ final class SearchTests: XCTestCase {
         XCTAssertTrue(InnerTubeStub.requests.contains { $0.hasSuffix("/search daft punk") }, "a handed-over search runs")
         XCTAssertNil(app.router.pendingSearch, "and is consumed")
         await host(SearchScreen().environment(\.dynamicTypeSize, .accessibility2), app: app, colorScheme: .light, timeout: 0.5)
+    }
+
+    func testAddonSearchResultsAreMergedAndDeduplicatedAndSurviveCatalogFailure() async throws {
+        let catalog = ScriptedCatalog()
+        catalog.searchAnswer = { _, _ in
+            .init(rows: [.topTrack(Song(videoId: "yt1", title: "Track", artist: "Artist")), track("yt2")], continuation: nil)
+        }
+        let addonSong = Song(
+            videoId: SourceRegistry.trackKey(configId: "addon1", trackId: "t1"),
+            title: "Track",
+            artist: "Artist",
+            durationText: "3:45",
+            albumName: "Album",
+            sourceQuality: .lossless
+        )
+        let search = model(catalog)
+        search.addonSearch = { _, _ in [addonSong, addonSong] }
+        search.onQueryChange("track")
+        search.submit()
+
+        await waitUntil("merged addon results") { search.results?.value != nil }
+        let rows = try XCTUnwrap(search.results?.value)
+        let songIds = rows.compactMap { $0.song?.videoId }
+        XCTAssertEqual(songIds, ["yt1", addonSong.videoId, "yt2"])
+
+        // When the catalog fails, addon tracks are still surfaced instead of an error.
+        let failingCatalog = ScriptedCatalog()
+        failingCatalog.searchAnswer = { _, _ in throw URLError(.notConnectedToInternet) }
+        let fallbackSearch = model(failingCatalog)
+        fallbackSearch.addonSearch = { _, _ in [addonSong] }
+        fallbackSearch.onQueryChange("track")
+        fallbackSearch.submit()
+
+        await waitUntil("addon fallback results") { fallbackSearch.results?.value != nil }
+        XCTAssertEqual(fallbackSearch.results?.value?.compactMap { $0.song?.videoId }, [addonSong.videoId])
     }
 }

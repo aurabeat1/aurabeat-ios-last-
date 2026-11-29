@@ -21,15 +21,15 @@ public struct AddonManifest: Decodable, Hashable, Sendable {
     /// protocol has the host send what the user picked as query parameters, and with no form the
     /// declared defaults are what the reference host sends. That is what reaches an addon that
     /// gates its lossless tier behind a `quality` setting.
-    var settings: [AddonSetting]
+    public var settings: [AddonSetting]
 
-    public init(id: String = "", name: String = "", version: String = "", resources: [String] = [], bitchordAuth: Bool = false) {
+    public init(id: String = "", name: String = "", version: String = "", resources: [String] = [], bitchordAuth: Bool = false, settings: [AddonSetting] = []) {
         self.id = id
         self.name = name
         self.version = version
         self.resources = resources
         self.bitchordAuth = bitchordAuth
-        settings = []
+        self.settings = settings
     }
 
     public init(from decoder: Decoder) throws {
@@ -54,16 +54,33 @@ public struct AddonManifest: Decodable, Hashable, Sendable {
 
     /// What to show when the user did not name the addon themselves.
     public var displayName: String { name.nonBlank ?? id }
+
+    /// Quality options declared by the addon's `quality` setting, in manifest order (first is best/default).
+    public var supportedQualities: [String] {
+        settings.first { $0.key.caseInsensitiveCompare("quality") == .orderedSame }?.options ?? []
+    }
+
+    /// The default quality declared by the addon, falling back to the first listed option.
+    public var defaultQuality: String? {
+        let setting = settings.first { $0.key.caseInsensitiveCompare("quality") == .orderedSame }
+        return setting?.defaultValue?.nonBlank ?? setting?.options.first
+    }
 }
 
 /// One declared setting, reduced to what the app uses: its default (sent) and its options (what a
 /// `quality` request is matched against).
-struct AddonSetting: Decodable, Hashable, Sendable {
-    var key: String
-    var defaultValue: String?
-    var options: [String]
+public struct AddonSetting: Decodable, Hashable, Sendable {
+    public var key: String
+    public var defaultValue: String?
+    public var options: [String]
 
-    init(from decoder: Decoder) throws {
+    public init(key: String, defaultValue: String? = nil, options: [String] = []) {
+        self.key = key
+        self.defaultValue = defaultValue
+        self.options = options
+    }
+
+    public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: AnyCodingKey.self)
         key = c.lenientString("key") ?? ""
         defaultValue = c.json("default")?.queryValue
@@ -182,8 +199,11 @@ struct AddonStream: Decodable, Hashable, Sendable {
     var bitDepth: Double?
     /// Bits per second or kbps — addons send both; see ``kbps``.
     var bitrate: Double?
+    var isAtmos: Bool?
     var audioMode: String?
     var audioModes: [String]
+    /// ISO-8601 UTC timestamp when a signed media URL expires, if the addon provides one.
+    var expiresAt: String?
     /// Why there is no `url`, when the addon bothered to say. Not in the spec, which has failures
     /// answered by status code; a live addon answers `HTTP 200 {"error": "Deezer ARL required — set
     /// it in the setup page"}`, and that second kind is a setting the user can go and fix.
@@ -216,8 +236,10 @@ struct AddonStream: Decodable, Hashable, Sendable {
         sampleRate = c.lenientDouble("sampleRate")
         bitDepth = c.lenientDouble("bitDepth")
         bitrate = c.lenientDouble("bitrate")
+        isAtmos = c.lenientBool("isAtmos") ?? c.lenientBool("atmos")
         audioMode = c.lenientString("audioMode")
         audioModes = c.lenientStrings("audioModes")
+        expiresAt = c.lenientString("expiresAt")
         error = c.lenientString("error")
     }
 
@@ -291,9 +313,30 @@ struct AddonStream: Decodable, Hashable, Sendable {
 
     /// Whether the addon says this is the immersive mix.
     var isDolbyAtmos: Bool {
-        addonAtmosHint.contains(
+        isAtmos == true || addonAtmosHint.contains(
             in: "\(qualityText) \(audioMode ?? "") \(audioModes.joined(separator: " ")) \(statedCodec ?? "")"
         )
+    }
+
+    /// Parsed `expiresAt` timestamp, when the addon included an ISO-8601 UTC expiration.
+    var expiresAtDate: Date? {
+        guard let raw = expiresAt?.nonBlank else { return nil }
+        return Self.parseISO8601(raw)
+    }
+
+    /// Whether a signed stream URL has already expired (or is within `leeway` seconds of expiring).
+    func isExpired(at now: Date = Date(), leeway: TimeInterval = 5) -> Bool {
+        guard let expiry = expiresAtDate else { return false }
+        return expiry.timeIntervalSince(now) <= leeway
+    }
+
+    private static func parseISO8601(_ value: String) -> Date? {
+        let withFraction = ISO8601DateFormatter()
+        withFraction.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        if let parsed = withFraction.date(from: value) { return parsed }
+        let plain = ISO8601DateFormatter()
+        plain.formatOptions = [.withInternetDateTime]
+        return plain.date(from: value)
     }
 
     private static let kbpsLabel = Pattern(#"(\d{2,4})\s*kbps"#, caseInsensitive: true)

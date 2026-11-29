@@ -130,6 +130,12 @@ actor SharedCalls<Value: Sendable> {
         entries = entries.filter { !$0.value.finished }
     }
 
+    /// Drops one completed answer (for example, a stream URL whose `expiresAt` has passed).
+    func invalidate(_ key: String) {
+        guard let entry = entries[key], entry.finished else { return }
+        entries[key] = nil
+    }
+
     /// For tests and diagnostics: how many answers are held.
     var size: Int { entries.count }
 

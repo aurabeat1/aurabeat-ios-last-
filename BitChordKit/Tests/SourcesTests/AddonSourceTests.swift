@@ -723,6 +723,79 @@ final class AddonSourceTests: XCTestCase {
         }
         XCTAssertEqual(challengeReason, AddonClient.bitChordAuthRequiredMessage)
     }
+
+    func testManifestSupportedQualitiesAndDefaultQuality() throws {
+        let json = """
+        {
+          "id": "com.test.qualities",
+          "name": "Quality Addon",
+          "version": "1.0.0",
+          "resources": ["search", "stream"],
+          "settings": [
+            {
+              "key": "quality",
+              "type": "select",
+              "default": "max",
+              "options": [
+                {"value": "max", "label": "Max"},
+                {"value": "hires", "label": "Hi-Res"},
+                {"value": "lossless", "label": "Lossless"},
+                {"value": "high", "label": "High"},
+                {"value": "low", "label": "Low"}
+              ]
+            }
+          ]
+        }
+        """
+        let decoded = try JSONDecoder().decode(AddonManifest.self, from: Data(json.utf8))
+        XCTAssertEqual(decoded.supportedQualities, ["max", "hires", "lossless", "high", "low"])
+        XCTAssertEqual(decoded.defaultQuality, "max")
+        XCTAssertEqual(AddonClient.matchTier("hires", options: decoded.supportedQualities), "hires")
+        XCTAssertEqual(AddonClient.matchTier(AddonClient.tierLossless, options: decoded.supportedQualities), "max")
+    }
+
+    func testStreamIsAtmosFlagIsRecognizedAsDolbyAtmos() throws {
+        let json = #"{"url":"https://cdn.test/atmos.mp4","format":"mp4","isAtmos":true}"#
+        let stream = try JSONDecoder().decode(AddonStream.self, from: Data(json.utf8))
+        XCTAssertTrue(stream.isDolbyAtmos)
+        let format = AddonSource.format(of: stream, url: stream.url, tierName: AddonClient.tierLossless)
+        XCTAssertEqual(format.codec, "eac3-joc")
+    }
+
+    func testExpiredSignedStreamIsReResolvedOnNextCall() async throws {
+        server.route("/manifest.json", manifest())
+        let lock = NSLock()
+        var callCount = 0
+        server.route("/stream/t1") { _ in
+            let current = lock.withLock {
+                callCount += 1
+                return callCount
+            }
+            if current == 1 {
+                return .json(#"{"url":"https://cdn.test/expired.flac","format":"flac","expiresAt":"2020-01-01T00:00:00Z"}"#)
+            }
+            return .json(#"{"url":"https://cdn.test/fresh.flac","format":"flac","expiresAt":"2099-01-01T00:00:00Z"}"#)
+        }
+        let addon = source()
+        let first = try await addon.stream(trackId: "t1", tier: .lossless)
+        XCTAssertEqual(first?.url.absoluteString, "https://cdn.test/fresh.flac")
+        XCTAssertEqual(lock.withLock { callCount }, 2)
+    }
+
+    func testRefreshManifestBypassesCacheAndPicksUpNewVersion() async {
+        server.route("/manifest.json", .json(#"{"id":"com.test.addon","name":"Test Addon","version":"1.0.0","resources":["search","stream"]}"#))
+        let addon = source()
+        let initial = await addon.health()
+        XCTAssertEqual(initial, .ok(detail: "Test Addon v1.0.0"))
+
+        server.route("/manifest.json", .json(#"{"id":"com.test.addon","name":"Test Addon","version":"2.0.0","resources":["search","stream"]}"#))
+        // Cached health still sees 1.0.0 until refreshManifest() is called.
+        let cached = await addon.health()
+        XCTAssertEqual(cached, .ok(detail: "Test Addon v1.0.0"))
+
+        let refreshed = await addon.refreshManifest()
+        XCTAssertEqual(refreshed, .ok(detail: "Test Addon v2.0.0"))
+    }
 }
 
 /// `XCTUnwrap` for an optional produced by an `await`.

@@ -119,6 +119,22 @@ final class SourcesScreenModelTests: XCTestCase {
         XCTAssertFalse(model.setEnabled(model.registry.config(jioSaavn.id)!, false))
     }
 
+    func testEditingAddonLoadsAndRefreshesManifestDetails() async {
+        SettingsStubURLProtocol.reply("addon.test/manifest.json", json: manifest)
+        let config = SourceConfig(id: "a1", kind: .addon, label: "Test Addon", baseUrl: "https://addon.test")
+        let registry = makeSettingsTestRegistry([config])
+        let editor = AddonEditorModel(registry: registry, config: config)
+        await editor.loadManifest()
+        XCTAssertEqual(editor.manifest?.version, "2.1.0")
+        XCTAssertEqual(editor.manifest?.resources, ["search", "stream"])
+
+        let updatedManifest = #"{"id":"com.test.addon","name":"Test Addon","version":"2.2.0","resources":["search","stream"]}"#
+        SettingsStubURLProtocol.reply("addon.test/manifest.json", json: updatedManifest)
+        await editor.loadManifest(refresh: true)
+        XCTAssertTrue(editor.statusIsGood)
+        XCTAssertEqual(editor.manifest?.version, "2.2.0")
+    }
+
     // MARK: Legacy JS modules
 
     /// A stored module still runs and is listed, editable and removable; there is no way to add

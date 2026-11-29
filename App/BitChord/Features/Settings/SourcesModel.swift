@@ -34,6 +34,12 @@ final class SourcesModel {
         health.merge(results) { _, new in new }
     }
 
+    /// Forces a fresh `/manifest.json` fetch for one configured addon and updates its health status.
+    func refreshManifest(for configId: String) async {
+        let result = await registry.refreshManifest(for: configId)
+        health[configId] = result.health
+    }
+
     /// The ceiling in force right now: the only one this screen can speak for.
     static func ceiling(settings: AppSettings, metered: Bool?) -> AudioQuality {
         metered == true ? settings.audioQualityCellular : settings.audioQualityWifi
@@ -128,12 +134,33 @@ final class AddonEditorModel {
     private(set) var busy = false
     private(set) var status: String?
     private(set) var statusIsGood = false
+    private(set) var manifest: AddonManifest?
 
     init(registry: SourceRegistry, config: SourceConfig) {
         self.registry = registry
         original = config
         isNew = registry.config(config.id) == nil
         url = config.baseUrl
+    }
+
+    /// Loads (or refreshes) the stored addon's manifest metadata for display in the editor.
+    func loadManifest(refresh: Bool = false) async {
+        guard !isNew, original.kind == .addon else { return }
+        if refresh {
+            busy = true
+            defer { busy = false }
+            let result = await registry.refreshManifest(for: original.id)
+            manifest = result.manifest
+            statusIsGood = result.health.isOk
+            switch result.health {
+            case .ok(let detail):
+                status = ([L10n.connected, original.kind.label] + [detail].compactMap { $0 }).joined(separator: " · ")
+            case .rejected(let reason), .unreachable(let reason):
+                status = reason
+            }
+        } else {
+            manifest = await registry.addonManifest(for: original.id)
+        }
     }
 
     var title: String { isNew ? L10n.addAddon : original.displayName }

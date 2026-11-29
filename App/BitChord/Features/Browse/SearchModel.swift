@@ -1,6 +1,7 @@
 import BitChordCore
 import Foundation
 import InnerTube
+import Sources
 
 /// Search's state (ports the search half of ui/MainViewModel.kt: `onQueryChange`, `submitSearch`,
 /// `searchFor`, `onFilterChange`, the search / suggestion / typeahead pipelines and
@@ -32,6 +33,9 @@ final class SearchModel {
     private(set) var scrollResetTrigger = 0
 
     @ObservationIgnored var catalog: BrowseCatalog?
+    @ObservationIgnored var sourceRegistry: SourceRegistry?
+    /// Test hook for injecting addon search results without a live `SourceRegistry`.
+    @ObservationIgnored var addonSearch: (@Sendable (String, SearchFilter) async -> [Song])?
     @ObservationIgnored private var searchSubmitted = false
     @ObservationIgnored private var newestRequestId = 0
     @ObservationIgnored private var session: Session?
@@ -161,28 +165,59 @@ final class SearchModel {
             session = Session(key: key, requestId: id, filter: filter, continuation: exact.continuation)
             return
         }
-        guard let catalog else { return }
+        let registry = self.sourceRegistry
+        let customAddonSearch = self.addonSearch
+        guard catalog != nil || registry != nil || customAddonSearch != nil else { return }
         Task {
-            let outcome: Result<InnerTubeParser.SearchPage, Error>
-            do {
-                outcome = .success(try await catalog.searchPage(query: query, filter: filter))
-            } catch {
-                outcome = .failure(error)
-            }
+            async let catalogOutcome: Result<InnerTubeParser.SearchPage, Error>? = {
+                guard let catalog else { return nil }
+                do {
+                    return .success(try await catalog.searchPage(query: query, filter: filter))
+                } catch {
+                    return .failure(error)
+                }
+            }()
+            async let addonSongs = Self.fetchAddonSongs(
+                query: query,
+                filter: filter,
+                registry: registry,
+                customSearch: customAddonSearch
+            )
+
+            let outcome = await catalogOutcome
+            let addons = await addonSongs
             // A search that has been superseded doesn't land, whatever its outcome.
             guard id == newestRequestId else { return }
+            let addonRows = addons.map { SearchResult.track($0) }
             switch outcome {
             case .success(let page):
-                if page.rows.isEmpty {
+                let merged = Self.mergeResults(catalogRows: page.rows, addonRows: addonRows)
+                if merged.isEmpty {
                     results = .error(L10n.noResults)
                 } else {
-                    cache.put(key, SearchCache.Entry(rows: page.rows, continuation: page.continuation))
+                    cache.put(key, SearchCache.Entry(rows: merged, continuation: page.continuation))
                     session = Session(key: key, requestId: id, filter: filter, continuation: page.continuation)
-                    results = .success(page.rows)
+                    results = .success(merged)
                     resultsAreFinal = true
                 }
             case .failure(let error):
-                results = .error(BrowseErrorText.friendly(error))
+                if !addonRows.isEmpty {
+                    cache.put(key, SearchCache.Entry(rows: addonRows, continuation: nil))
+                    session = Session(key: key, requestId: id, filter: filter, continuation: nil)
+                    results = .success(addonRows)
+                    resultsAreFinal = true
+                } else {
+                    results = .error(BrowseErrorText.friendly(error))
+                }
+            case nil:
+                if addonRows.isEmpty {
+                    results = .error(L10n.noResults)
+                } else {
+                    cache.put(key, SearchCache.Entry(rows: addonRows, continuation: nil))
+                    session = Session(key: key, requestId: id, filter: filter, continuation: nil)
+                    results = .success(addonRows)
+                    resultsAreFinal = true
+                }
             }
         }
     }
@@ -263,6 +298,56 @@ final class SearchModel {
         case .topTrack(let song), .track(let song): return "v:\(song.videoId)"
         case .browse(let item): return "b:\(item.browseId)"
         }
+    }
+
+    static func mergeResults(catalogRows: [SearchResult], addonRows: [SearchResult]) -> [SearchResult] {
+        guard !addonRows.isEmpty else { return catalogRows }
+        var seen = Set<String>()
+        var merged: [SearchResult] = []
+        // Keep YouTube's promoted topTrack first if present, then addon tracks, then remaining catalog rows.
+        for row in catalogRows where isTopTrack(row) {
+            if seen.insert(identity(row)).inserted { merged.append(row) }
+        }
+        for row in addonRows {
+            if seen.insert(identity(row)).inserted { merged.append(row) }
+        }
+        for row in catalogRows where !isTopTrack(row) {
+            if seen.insert(identity(row)).inserted { merged.append(row) }
+        }
+        return merged
+    }
+
+    private static func isTopTrack(_ row: SearchResult) -> Bool {
+        if case .topTrack = row { return true }
+        return false
+    }
+
+    private static func fetchAddonSongs(
+        query: String,
+        filter: SearchFilter,
+        registry: SourceRegistry?,
+        customSearch: (@Sendable (String, SearchFilter) async -> [Song])?
+    ) async -> [Song] {
+        guard filter == .all || filter == .songs else { return [] }
+        if let customSearch {
+            return await customSearch(query, filter)
+        }
+        guard let registry else { return [] }
+        let addons = registry.active().filter { $0.kind == .addon }
+        guard !addons.isEmpty else { return [] }
+        let indexed = await withTaskGroup(of: (Int, [Song]).self) { group in
+            for (index, addon) in addons.enumerated() {
+                group.addTask {
+                    let found = (try? await addon.search(query, limit: 25, waitForAll: false, tier: nil)) ?? []
+                    return (index, found)
+                }
+            }
+            var collected: [(Int, [Song])] = []
+            for await pair in group { collected.append(pair) }
+            return collected.sorted { $0.0 < $1.0 }.flatMap(\.1)
+        }
+        var seenIds = Set<String>()
+        return indexed.filter { seenIds.insert($0.videoId).inserted }
     }
 }
 
