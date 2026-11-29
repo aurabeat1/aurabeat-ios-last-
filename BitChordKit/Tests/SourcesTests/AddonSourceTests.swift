@@ -703,6 +703,26 @@ final class AddonSourceTests: XCTestCase {
         XCTAssertEqual(again.message, "Test Addon is already added")
         XCTAssertEqual(registry.configs.filter { $0.kind == .addon }.count, 1)
     }
+
+    func testHealthReportsBitChordAuthRequiredForFlaggedManifestOr401Challenge() async {
+        server.route("/manifest.json", .json(#"{"id":"com.test.auth","name":"Auth Addon","resources":["search","stream"],"bitchordAuth":true}"#))
+        server.route("/search", .json(#"{"tracks":[]}"#))
+        guard case .rejected(let manifestReason) = await source().health() else {
+            return XCTFail("expected rejected health when manifest declares bitchordAuth")
+        }
+        XCTAssertEqual(manifestReason, AddonClient.bitChordAuthRequiredMessage)
+
+        server.route("/manifest.json", .status(404))
+        server.route("/search", .json(
+            #"{"error":"bitchord_auth","code":"missing","message":"This addon only works in the official BitChord app"}"#,
+            status: 401,
+            headers: ["WWW-Authenticate": #"BitChord realm="bitchord-addons", error="missing""#]
+        ))
+        guard case .rejected(let challengeReason) = await source().health() else {
+            return XCTFail("expected rejected health on 401 BitChord auth challenge")
+        }
+        XCTAssertEqual(challengeReason, AddonClient.bitChordAuthRequiredMessage)
+    }
 }
 
 /// `XCTUnwrap` for an optional produced by an `await`.

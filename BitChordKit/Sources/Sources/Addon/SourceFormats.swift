@@ -97,6 +97,9 @@ public enum SourceFormats {
                 let declared = manifest.resources.joined(separator: ", ")
                 return .unsupported(reason: "This addon declares \(declared) — BitChord needs search")
             }
+            if manifest.bitchordAuth {
+                return .unsupported(reason: AddonClient.bitChordAuthRequiredMessage)
+            }
             return .addon(manifest: manifest, baseUrl: AddonClient.normalizeBase(url))
         }
 
@@ -133,7 +136,7 @@ public enum SourceFormats {
             let (data, response) = try await session.data(for: request)
             let status = (response as? HTTPURLResponse)?.statusCode ?? 200
             guard (200..<300).contains(status) else {
-                throw status >= 500 ? AddonError.unavailable("HTTP \(status)") : AddonError.rejected("HTTP \(status)")
+                throw AddonClient.httpError(status: status, response: response as? HTTPURLResponse, data: data)
             }
             guard String(data: data, encoding: .utf8)?.nonBlank != nil else { throw AddonError.rejected("Empty response") }
             return data

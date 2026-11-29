@@ -157,4 +157,15 @@ final class SourceFormatDetectionTests: XCTestCase {
         XCTAssertEqual(edited.kind, .customModule)
         XCTAssertEqual(edited.baseUrl, "https://modules.example/index.json")
     }
+
+    func testAnAddonRequiringBitChordAuthIsRefusedWithAClearMessage() {
+        for flag in ["true", "1", "\"true\"", "\"1\""] {
+            let body = #"{"id":"x","name":"X","resources":["search","stream"],"bitchordAuth":\#(flag)}"#
+            XCTAssertEqual(reason(SourceFormats.detect(body)), AddonClient.bitChordAuthRequiredMessage)
+        }
+        guard case .addon(let manifest, _) = SourceFormats.detect(#"{"id":"x","name":"X","resources":["search"],"bitchordAuth":false}"#) else {
+            return XCTFail("expected false bitchordAuth to remain accepted")
+        }
+        XCTAssertFalse(manifest.bitchordAuth)
+    }
 }

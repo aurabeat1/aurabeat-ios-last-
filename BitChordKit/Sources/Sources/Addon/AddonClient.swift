@@ -83,6 +83,9 @@ final class AddonClient: @unchecked Sendable {
                     let declared = manifest.resources.joined(separator: ", ")
                     return .failure(AddonError.rejected("This addon declares \(declared) — BitChord needs search"))
                 }
+                if manifest.bitchordAuth {
+                    return .failure(AddonError.rejected(Self.bitChordAuthRequiredMessage))
+                }
                 return .success(manifest)
             case .failure(AddonError.notFound):
                 // A manifest 404 is not "no such track", it is "no addon here".
@@ -279,8 +282,6 @@ final class AddonClient: @unchecked Sendable {
                 throw AddonError.notFound
             // A 5xx is a bad minute and will be tried again next track; a 4xx is the app asking for
             // something it will never be given. The Sources screen renders the two differently.
-            case 500...:
-                throw AddonError.unavailable("HTTP \(status)")
             case 429 where attempt < Self.maxRetries:
                 let header = (response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Retry-After")
                 let delay = Self.retryAfter(header, attempt: attempt)
@@ -288,10 +289,31 @@ final class AddonClient: @unchecked Sendable {
                 attempt += 1
             case 429:
                 throw AddonError.unavailable("This addon is rate limiting BitChord")
+            case 500...:
+                throw Self.httpError(status: status, response: response as? HTTPURLResponse, data: data)
             default:
-                throw AddonError.rejected("HTTP \(status)")
+                throw Self.httpError(status: status, response: response as? HTTPURLResponse, data: data)
             }
         }
+    }
+
+    static let bitChordAuthRequiredMessage = "This addon requires the official BitChord Android app (addon auth)"
+
+    /// Translates a non-2xx HTTP status into an ``AddonError``, surfacing BitChord addon auth
+    /// `401` challenges clearly instead of a generic `HTTP 401`.
+    static func httpError(status: Int, response: HTTPURLResponse?, data: Data) -> AddonError {
+        if status == 401, isBitChordAuthChallenge(response: response, data: data) {
+            return .rejected(bitChordAuthRequiredMessage)
+        }
+        return status >= 500 ? .unavailable("HTTP \(status)") : .rejected("HTTP \(status)")
+    }
+
+    private static func isBitChordAuthChallenge(response: HTTPURLResponse?, data: Data) -> Bool {
+        if let wwwAuth = response?.value(forHTTPHeaderField: "WWW-Authenticate"),
+           wwwAuth.trimmingCharacters(in: .whitespacesAndNewlines).lowercased().hasPrefix("bitchord") {
+            return true
+        }
+        return JSONValue.parse(data)?.objectValue?["error"]?.stringValue == "bitchord_auth"
     }
 
     /// Seconds to wait after a 429, from the header when it sent one.

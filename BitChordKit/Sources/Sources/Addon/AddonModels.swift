@@ -15,17 +15,20 @@ public struct AddonManifest: Decodable, Hashable, Sendable {
     public var name: String
     public var version: String
     public var resources: [String]
+    /// Whether the addon requires BitChord Android hardware-attestation auth (`bitchordAuth`).
+    public var bitchordAuth: Bool
     /// The settings schema the addon declares. Read for its *defaults*, not to build a UI: the
     /// protocol has the host send what the user picked as query parameters, and with no form the
     /// declared defaults are what the reference host sends. That is what reaches an addon that
     /// gates its lossless tier behind a `quality` setting.
     var settings: [AddonSetting]
 
-    public init(id: String = "", name: String = "", version: String = "", resources: [String] = []) {
+    public init(id: String = "", name: String = "", version: String = "", resources: [String] = [], bitchordAuth: Bool = false) {
         self.id = id
         self.name = name
         self.version = version
         self.resources = resources
+        self.bitchordAuth = bitchordAuth
         settings = []
     }
 
@@ -35,6 +38,8 @@ public struct AddonManifest: Decodable, Hashable, Sendable {
         name = c.lenientString("name") ?? ""
         version = c.lenientString("version") ?? ""
         resources = c.lenientStrings("resources")
+        bitchordAuth = c.lenientBool("bitchordAuth")
+            ?? (c.lenientString("bitchordAuth")?.trimmingCharacters(in: .whitespacesAndNewlines) == "1")
         settings = c.lenientArray("settings", of: AddonSetting.self)
     }
 

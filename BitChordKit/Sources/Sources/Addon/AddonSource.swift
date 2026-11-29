@@ -49,6 +49,9 @@ public final class AddonSource: MusicSource, @unchecked Sendable {
             let parts = [manifest.displayName.nonBlank, manifest.version.nonBlank.map { "v\($0)" }].compactMap { $0 }
             return .ok(detail: parts.isEmpty ? nil : parts.joined(separator: " "))
         case .failure(let failure):
+            if case AddonError.rejected(let reason) = failure, reason == AddonClient.bitChordAuthRequiredMessage {
+                return .rejected(reason)
+            }
             if case .success = await client.probeSearch() {
                 SourcesLog.d("\(displayName): no manifest, but search answers")
                 return .ok(detail: "No manifest · search works")
