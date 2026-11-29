@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import express from 'express';
 import { createBitChordAuth } from './bitchord-addon-auth.mjs';
 
-const DEFAULT_HOSTS = (process.env.BITCHORD_HOSTS ?? 'myaddon.example.com')
+const DEFAULT_HOSTS = (process.env.BITCHORD_HOSTS ?? 'aurabeat-ios-last-sigma.vercel.app')
   .split(',')
   .map((h) => h.trim())
   .filter(Boolean);
